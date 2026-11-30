@@ -1,0 +1,210 @@
+{%- set current = algorithms[algo] -%}
+{%- set other_key = 'tfidf' if algo == 'bm25' else 'bm25' -%}
+{%- set other = algorithms[other_key] -%}
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% if query %}“{{ query }}” · {{ current.label }} · {% endif %}{{ app_name }}</title>
+    <meta name="description" content="Cari lagu Indonesia dari potongan liriknya. {{ catalog.songs }} lagu, dua algoritma: BM25 dan TF-IDF.">
+    <meta name="color-scheme" content="light dark">
+    <meta name="theme-color" content="#f3efe6" media="(prefers-color-scheme: light)">
+    <meta name="theme-color" content="#16150f" media="(prefers-color-scheme: dark)">
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;0,9..144,600;1,9..144,400&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <script src="{{ url_for('static', filename='script.js') }}" defer></script>
+</head>
+<body>
+    <a class="skip-link" href="#main">Lewati ke konten</a>
+
+    <header class="masthead">
+        <div class="wrap masthead-inner">
+            <a class="wordmark" href="{{ url_for(current.endpoint) }}" translate="no">
+                <svg class="wordmark-mark" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                    <path d="M9 18V5l11-2v13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                    <circle cx="6" cy="18" r="3" fill="currentColor"/>
+                    <circle cx="17" cy="16" r="3" fill="currentColor"/>
+                </svg>
+                {{ app_name }}
+            </a>
+
+            <nav class="algo-switch" aria-label="Algoritma pencarian">
+                {% for key, a in algorithms.items() %}
+                <a href="{{ url_for(a.endpoint, q=query) if query else url_for(a.endpoint) }}"
+                   {% if key == algo %}aria-current="page"{% endif %}>{{ a.label }}</a>
+                {% endfor %}
+            </nav>
+        </div>
+    </header>
+
+    <main id="main" class="wrap">
+        <section class="search-block{% if query %} is-compact{% endif %}">
+            {% if not query %}
+            <p class="eyebrow">Mesin pencari lirik · {{ catalog.songs }} lagu Indonesia</p>
+            <h1 class="display">Ingat liriknya,<br><em>lupa judulnya?</em></h1>
+            <p class="lede">Ketik potongan lirik yang masih kamu ingat. Satu baris saja cukup. Kami cari lagu yang paling cocok dengan {{ current.label }}.</p>
+            {% else %}
+            <h1 class="visually-hidden">Hasil pencarian {{ current.label }}</h1>
+            {% endif %}
+
+            <form class="search" role="search" action="{{ url_for(current.endpoint) }}" method="get" data-search-form>
+                <label class="visually-hidden" for="q">Potongan lirik atau judul lagu</label>
+                <div class="search-field">
+                    <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                        <circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/>
+                        <path d="m20 20-3.5-3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                    </svg>
+                    <input id="q" name="q" type="search" value="{{ query }}"
+                           placeholder="mis. lembaran foto hitam putih…"
+                           autocomplete="off" autocapitalize="off" spellcheck="false"
+                           enterkeyhint="search" maxlength="300" required
+                           {% if not query %}autofocus{% endif %}>
+                    <kbd class="search-kbd" aria-hidden="true">/</kbd>
+                    <button class="search-submit" type="submit">Cari</button>
+                </div>
+            </form>
+
+            {% if not query %}
+            <div class="examples">
+                <span class="examples-label" id="examples-label">Coba:</span>
+                <ul aria-labelledby="examples-label">
+                    {% for e in examples %}
+                    <li><a href="{{ url_for(current.endpoint, q=e) }}">“{{ e }}”</a></li>
+                    {% endfor %}
+                </ul>
+            </div>
+            {% endif %}
+        </section>
+
+        {% if query %}
+        <section class="results" aria-labelledby="results-heading">
+            <div class="results-meta">
+                <h2 id="results-heading" class="results-heading">
+                    {% if results %}
+                    {{ results|length }} lagu paling cocok untuk <q>{{ query }}</q>
+                    {% else %}
+                    Belum ketemu lagu untuk <q>{{ query }}</q>
+                    {% endif %}
+                </h2>
+                <p class="results-stats mono">{{ current.label }} · {{ "%.0f"|format(elapsed_ms) }}&nbsp;ms</p>
+            </div>
+
+            {% if results %}
+            <ol class="result-list">
+                {% for r in results %}
+                <li class="result" style="--i: {{ loop.index0 }}">
+                    <span class="result-rank mono" aria-hidden="true">{{ "%02d"|format(r.rank) }}</span>
+                    <img class="result-cover"
+                         src="{{ r.image_url or url_for('static', filename='no_cover.png') }}"
+                         width="72" height="72" alt="" loading="{{ 'eager' if loop.index <= 3 else 'lazy' }}"
+                         decoding="async" referrerpolicy="no-referrer"
+                         onerror="this.onerror=null;this.src='{{ url_for('static', filename='no_cover.png') }}'">
+
+                    <div class="result-main">
+                        <h3 class="result-title">{{ r.title }}</h3>
+                        <p class="result-artist">{{ r.artist }}</p>
+                        {% if r.snippet %}
+                        <p class="result-snippet">{{ r.snippet }}</p>
+                        {% endif %}
+
+                        {% if r.stanzas %}
+                        <details class="lyrics">
+                            <summary>
+                                <span class="lyrics-open">Lihat lirik</span>
+                                <span class="lyrics-close">Tutup lirik</span>
+                                <span class="visually-hidden"> {{ r.title }}</span>
+                            </summary>
+                            <div class="lyrics-body">
+                                {% for stanza in r.stanzas %}
+                                <p class="stanza">
+                                    {%- for line in stanza -%}
+                                    <span class="line{% if line.section %} line-section{% endif %}">{{ line.html }}</span>
+                                    {%- endfor -%}
+                                </p>
+                                {% endfor %}
+                            </div>
+                        </details>
+                        {% endif %}
+                    </div>
+
+                    <div class="result-side">
+                        {% if r.exact_title %}
+                        <span class="badge">Judul cocok</span>
+                        {% endif %}
+                        <span class="result-score mono"><span class="result-score-label">skor</span> {{ r.score_display }}</span>
+                        {% if r.genius_url %}
+                        <a class="result-link" href="{{ r.genius_url }}" target="_blank" rel="noopener noreferrer">
+                            Genius<span aria-hidden="true">&nbsp;↗</span><span class="visually-hidden"> (tab baru)</span>
+                        </a>
+                        {% endif %}
+                    </div>
+                </li>
+                {% endfor %}
+            </ol>
+
+            <p class="compare">
+                Hasilnya kurang pas? Bandingkan dengan
+                <a href="{{ url_for(other.endpoint, q=query) }}">{{ other.label }}</a> untuk query yang sama.
+            </p>
+            {% else %}
+            <div class="empty">
+                <p>Tidak ada lirik di katalog yang memuat kata dari query ini. Beberapa hal yang bisa dicoba:</p>
+                <ul>
+                    <li>Periksa ejaannya, atau tulis kata secara lengkap (<span class="mono">tidak</span>, bukan <span class="mono">gk</span>).</li>
+                    <li>Pakai potongan yang lebih pendek dan khas, misalnya satu baris saja.</li>
+                    <li>Jalankan query yang sama dengan <a href="{{ url_for(other.endpoint, q=query) }}">{{ other.label }}</a>.</li>
+                </ul>
+                <p class="empty-examples">
+                    Atau mulai dari contoh:
+                    {% for e in examples[:3] %}<a href="{{ url_for(current.endpoint, q=e) }}">“{{ e }}”</a>{% if not loop.last %}, {% endif %}{% endfor %}
+                </p>
+            </div>
+            {% endif %}
+        </section>
+
+        {% else %}
+        <div class="home-grid">
+            <section class="catalog" aria-labelledby="catalog-heading">
+                <h2 id="catalog-heading" class="section-heading">Isi katalog</h2>
+                <p class="section-lede">{{ catalog.songs }} lagu dari {{ catalog.artists }} musisi. Ini yang paling banyak:</p>
+                <ul class="index-list">
+                    {% for name, n in catalog.top_artists %}
+                    <li><span class="index-name">{{ name }}</span><span class="index-dots" aria-hidden="true"></span><span class="index-count mono">{{ n }}<span class="visually-hidden"> lagu</span></span></li>
+                    {% endfor %}
+                </ul>
+            </section>
+
+            <section class="about" aria-labelledby="about-heading">
+                <h2 id="about-heading" class="section-heading">Cara kerjanya</h2>
+                <ol class="steps">
+                    <li>
+                        <h3>Bersihkan</h3>
+                        <p>Lirik dan query diubah ke huruf kecil, simbol dan slang dibersihkan, lalu kata bahasa Indonesia di-<em>stem</em> dengan Sastrawi dan kata bahasa Inggris di-lemmatize dengan NLTK.</p>
+                    </li>
+                    <li>
+                        <h3>Beri skor</h3>
+                        {% for key, a in algorithms.items() %}
+                        <p><strong>{{ a.label }}.</strong> {{ a.about }}</p>
+                        {% endfor %}
+                    </li>
+                    <li>
+                        <h3>Urutkan</h3>
+                        <p>Kalau query sama persis dengan judul lagu, lagu itu ditaruh paling atas. Sisanya diurutkan dari skor tertinggi, maksimal 10 lagu.</p>
+                    </li>
+                </ol>
+            </section>
+        </div>
+        {% endif %}
+    </main>
+
+    <footer class="colophon">
+        <div class="wrap">
+            <p>Proyek mata kuliah Penelusuran Informasi. Lirik dan sampul dari <a href="https://genius.com" target="_blank" rel="noopener noreferrer">Genius</a>.</p>
+        </div>
+    </footer>
+</body>
+</html>

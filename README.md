@@ -48,16 +48,39 @@ git clone https://github.com/rynhdsmdr/lyrics-based-song-search.git
 cd lyrics-based-song-search
 
 
-Install dependencies:
+Install dependencies (disarankan pakai virtualenv):
 
+python -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
+
+Data NLTK (punkt_tab, tagger, wordnet) akan diunduh otomatis saat pertama kali dijalankan.
 
 
 Jalankan aplikasi:
 
-python app.py
+python app.py            # mode debug: FLASK_DEBUG=1 python app.py
 
 
 Buka di browser:
 
 http://localhost:5000
+
+Halaman /tfidf menjalankan pencarian yang sama dengan TF-IDF. Tombol BM25 / TF-IDF di pojok kanan atas
+berpindah algoritma tanpa kehilangan query, jadi hasil keduanya mudah dibandingkan.
+
+
+🔁 Membuat Ulang Dataset
+
+Kalau dataset/lyrics_dataset.csv (hasil crawling) atau preprocess.py berubah, buat ulang kedua dataset turunan:
+
+python preprocess_display_dataset.py   # dataset/clean.csv (lirik untuk ditampilkan)
+python run_preprocess.py               # dataset/search_dataset.csv (lirik yang di-index, ±2 menit)
+
+
+📊 Evaluasi Akurasi
+
+python evaluate.py
+
+Dari setiap lagu diambil satu baris lirik acak sebagai query (utuh, setengah baris, dan dengan salah ketik),
+lalu dihitung berapa persen lagu yang benar muncul di peringkat 1 dan di 10 besar, untuk BM25 maupun TF-IDF.
