@@ -22,6 +22,5 @@ Thumbs.db
 # VSCode settings
 .vscode/
 
-# Local env & cache
+# Local env
 .venv/
-.cache/

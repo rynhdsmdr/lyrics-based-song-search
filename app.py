@@ -1,3 +1,4 @@
+import os
 import re
 import time
 
@@ -187,4 +188,6 @@ def tfidf_page():
 
 
 if __name__ == "__main__":
-    app.run(debug=True)
+    # Debugger Werkzeug bisa menjalankan kode di server, jadi hanya aktif kalau
+    # diminta eksplisit:  FLASK_DEBUG=1 python app.py
+    app.run(debug=os.environ.get("FLASK_DEBUG") == "1")
