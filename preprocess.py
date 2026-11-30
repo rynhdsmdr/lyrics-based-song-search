@@ -8,6 +8,24 @@ from nltk import pos_tag, word_tokenize
 # ============================================================
 # SETUP
 # ============================================================
+def _ensure_nltk_data():
+    """Unduh data NLTK yang dibutuhkan kalau belum ada (sekali saja)."""
+    import nltk
+
+    needed = {
+        "tokenizers/punkt_tab": "punkt_tab",
+        "taggers/averaged_perceptron_tagger_eng": "averaged_perceptron_tagger_eng",
+        "corpora/wordnet": "wordnet",
+    }
+    for path, package in needed.items():
+        try:
+            nltk.data.find(path)
+        except LookupError:
+            nltk.download(package, quiet=True)
+
+
+_ensure_nltk_data()
+
 factory = StemmerFactory()
 stem_id = factory.create_stemmer()
 lemma_en = WordNetLemmatizer()

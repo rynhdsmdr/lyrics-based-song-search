@@ -1,27 +1,60 @@
-import pandas as pd
-from preprocess import preprocess
-from sklearn.feature_extraction.text import TfidfVectorizer
-from rank_bm25 import BM25Okapi
+import hashlib
+import pickle
+from pathlib import Path
+
 import numpy as np
+import pandas as pd
+from rank_bm25 import BM25Okapi
+from sklearn.feature_extraction.text import TfidfVectorizer
+
+from preprocess import preprocess
+
+BASE_DIR = Path(__file__).resolve().parent
+DATASET_DIR = BASE_DIR / "dataset"
+CACHE_DIR = BASE_DIR / ".cache"
+TOP_K = 10
 
 # =============================
 # LOAD DISPLAY & SEARCH DATASET
 # =============================
-df_display = pd.read_csv("dataset/clean.csv")      # artist,title,lyrics,image_url,genius_url
-df_search = pd.read_csv("dataset/search_dataset.csv")         # artist,title,image_url,genius_url,lyrics_clean
+df_display = pd.read_csv(DATASET_DIR / "clean.csv")            # artist,title,lyrics,image_url,genius_url
+df_search = pd.read_csv(DATASET_DIR / "search_dataset.csv")    # artist,title,lyrics_clean,image_url,genius_url
 
-df_search['lyrics_clean'] = df_search['lyrics_clean'].fillna("")
-df_display['lyrics'] = df_display['lyrics'].fillna("")
+df_search["lyrics_clean"] = df_search["lyrics_clean"].fillna("")
+df_display["lyrics"] = df_display["lyrics"].fillna("")
+df_display["image_url"] = df_display["image_url"].fillna("")
+df_display["genius_url"] = df_display["genius_url"].fillna("")
 
-# Corpus untuk search (clean)
-corpus_clean = df_search['lyrics_clean'].astype(str).tolist()
+corpus_clean = df_search["lyrics_clean"].astype(str).tolist()
+
 
 # =============================
-# PREPROCESS CORPUS
+# PREPROCESS CORPUS (DENGAN CACHE)
 # =============================
-processed_corpus = [preprocess(text) for text in corpus_clean]
+# Stemming Sastrawi untuk seluruh korpus butuh ~2 menit. Hasilnya disimpan
+# di .cache/ dan otomatis dibuat ulang kalau isi search_dataset.csv berubah.
+def _load_processed_corpus(texts):
+    digest = hashlib.sha256("\x1f".join(texts).encode("utf-8")).hexdigest()[:16]
+    cache_file = CACHE_DIR / f"corpus-{digest}.pkl"
 
-# Tokenized corpus for BM25
+    if cache_file.exists():
+        with cache_file.open("rb") as f:
+            return pickle.load(f)
+
+    print(f"[search_engine] Memproses {len(texts)} lirik (sekali saja, lalu di-cache)...")
+    processed = [preprocess(text) for text in texts]
+
+    CACHE_DIR.mkdir(exist_ok=True)
+    for old in CACHE_DIR.glob("corpus-*.pkl"):
+        old.unlink()
+    with cache_file.open("wb") as f:
+        pickle.dump(processed, f)
+    return processed
+
+
+processed_corpus = _load_processed_corpus(corpus_clean)
+
+# BM25
 tokenized_corpus = [doc.split() for doc in processed_corpus]
 bm25 = BM25Okapi(tokenized_corpus)
 
@@ -29,113 +62,82 @@ bm25 = BM25Okapi(tokenized_corpus)
 tfidf_vectorizer = TfidfVectorizer()
 tfidf_matrix = tfidf_vectorizer.fit_transform(processed_corpus)
 
+_titles_lower = df_display["title"].astype(str).str.strip().str.lower()
+
 
 # ==================================================
-#  FUNGSI UNTUK CEK EXACT MATCH JUDUL LAGU
+#  STATISTIK KATALOG (untuk halaman depan)
 # ==================================================
-def check_exact_title_match(query):
-    q = query.strip().lower()
-
-    match = df_display[df_display["title"].str.lower() == q]
-
-    if len(match) == 0:
-        return None
-
-    row = match.iloc[0]
-
-    # return hasil prioritas pertama
+def catalog_stats(top_n=12):
+    counts = df_display["artist"].value_counts()
     return {
-        "artist": row["artist"],
-        "title": row["title"],
-        "lyrics": row["lyrics"],
-        "image_url": row["image_url"],
-        "genius_url": row["genius_url"],
-        "score": 99999  # highest score to push at top
+        "songs": len(df_display),
+        "artists": int(counts.size),
+        "top_artists": [(name, int(n)) for name, n in counts.head(top_n).items()],
     }
+
+
+# ==================================================
+#  HELPER
+# ==================================================
+def _to_result(idx, score, exact_title=False):
+    raw = df_display.iloc[idx]
+    return {
+        "artist": raw["artist"],
+        "title": raw["title"],
+        "lyrics": raw["lyrics"],
+        "image_url": raw["image_url"],
+        "genius_url": raw["genius_url"],
+        "score": float(score),
+        "exact_title": exact_title,
+    }
+
+
+def _rank(query, scores):
+    """Gabungkan exact match judul (selalu di atas) dengan ranking skor.
+
+    Dokumen dengan skor 0 tidak dianggap relevan sehingga tidak ditampilkan.
+    """
+    q = query.strip().lower()
+    results = []
+    used = set()
+
+    # Semua lagu yang judulnya persis sama dengan query (bisa lebih dari satu
+    # artis) ditaruh paling atas.
+    for idx in np.flatnonzero(_titles_lower.to_numpy() == q)[:TOP_K]:
+        results.append(_to_result(int(idx), scores[idx], exact_title=True))
+        used.add(int(idx))
+
+    # argsort stabil (mergesort) supaya urutan sama dengan sort_values versi lama
+    for idx in np.argsort(-scores, kind="mergesort"):
+        if len(results) >= TOP_K or scores[idx] <= 0:
+            break
+        if int(idx) in used:
+            continue
+        results.append(_to_result(int(idx), scores[idx]))
+
+    return results
 
 
 # ==================================================
 #  SEARCH BM25 (DENGAN PRIORITAS CARI JUDUL)
 # ==================================================
 def search_bm25(query):
-    processed_query = preprocess(query)
-    tokens = processed_query.split()
-
-    # CEK EXACT MATCH JUDUL
-    exact = check_exact_title_match(query)
-    used_titles = set()
-
-    results = []
-
-    if exact:  # Jika judul cocok persis → taruh paling atas
-        results.append(exact)
-        used_titles.add(exact["title"].lower())
-
-    # BM25 ranking
-    scores = bm25.get_scores(tokens)
-    df_search["bm25_score"] = scores
-    ranked = df_search.sort_values(by="bm25_score", ascending=False)
-
-    # lanjut ambil ranking BM25
-    for idx, row in ranked.iterrows():
-        raw = df_display.iloc[idx]
-
-        # Skip jika sudah masuk result (judul sama)
-        if raw["title"].lower() in used_titles:
-            continue
-
-        results.append({
-            "artist": raw['artist'],
-            "title": raw['title'],
-            "lyrics": raw['lyrics'],  # RAW LYRICS untuk display
-            "image_url": raw['image_url'],
-            "genius_url": raw['genius_url'],
-            "score": float(row['bm25_score'])
-        })
-
-        if len(results) == 10:
-            break
-
-    return results
+    tokens = preprocess(query).split()
+    scores = np.asarray(bm25.get_scores(tokens), dtype=float)
+    return _rank(query, scores)
 
 
 # ==================================================
 #  SEARCH TF-IDF (DENGAN PRIORITAS CARI JUDUL)
 # ==================================================
 def search_tfidf(query):
-    processed_query = preprocess(query)
+    query_vec = tfidf_vectorizer.transform([preprocess(query)])
+    scores = (tfidf_matrix @ query_vec.T).toarray().ravel()
+    return _rank(query, scores)
 
-    query_vec = tfidf_vectorizer.transform([processed_query])
-    cosine_sim = (tfidf_matrix @ query_vec.T).toarray().ravel()
 
-    df_search["tfidf_score"] = cosine_sim
-    ranked = df_search.sort_values(by="tfidf_score", ascending=False)
-
-    # CEK EXACT MATCH JUDUL
-    exact = check_exact_title_match(query)
-    used_titles = set()
-    results = []
-
-    if exact:
-        results.append(exact)
-        used_titles.add(exact["title"].lower())
-
-    for idx, row in ranked.iterrows():
-        raw = df_display.iloc[idx]
-
-        if raw["title"].lower() in used_titles:
-            continue
-
-        results.append({
-            "artist": raw['artist'],
-            "title": raw['title'],
-            "lyrics": raw['lyrics'],  # RAW
-            "image_url": raw['image_url'],
-            "genius_url": raw['genius_url'],
-            "score": float(row['tfidf_score'])
-        })
-
-        if len(results) == 10:
-            break
-
-    return results
+SEARCHERS = {
+    "bm25": search_bm25,
+    "tfidf": search_tfidf,
+}

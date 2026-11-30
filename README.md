@@ -48,9 +48,15 @@ git clone https://github.com/rynhdsmdr/lyrics-based-song-search.git
 cd lyrics-based-song-search
 
 
-Install dependencies:
+Install dependencies (disarankan pakai virtualenv):
 
+python -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
+
+Data NLTK (punkt_tab, tagger, wordnet) akan diunduh otomatis saat pertama kali dijalankan.
+Start pertama juga butuh sekitar 2 menit untuk memproses korpus. Hasilnya di-cache di folder .cache/,
+jadi start berikutnya hanya beberapa detik.
 
 
 Jalankan aplikasi:
@@ -61,3 +67,6 @@ python app.py
 Buka di browser:
 
 http://localhost:5000
+
+Halaman /tfidf menjalankan pencarian yang sama dengan TF-IDF. Tombol BM25 / TF-IDF di pojok kanan atas
+berpindah algoritma tanpa kehilangan query, jadi hasil keduanya mudah dibandingkan.
